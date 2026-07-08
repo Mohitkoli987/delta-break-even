@@ -229,7 +229,7 @@ def cleanup_old_trades(target_size_mb=8.5):
 BASE_URL = "https://cdn-ind.testnet.deltaex.org"
 WS_URL ="wss://testnet-socket.india.delta.exchange"
 
-fees=2
+fees=3.5
 
 
 DELTA_API_KEY = os.getenv("DELTA_API_KEY")
@@ -4221,9 +4221,9 @@ LIQUIDATION_BUFFER        = 0.1
 
 # ========== BREAK-EVEN CONFIG ==========
 BREAK_EVEN_ENABLED         = True
-BREAK_EVEN_TRIGGER_PERCENT = 0.2    # TP ka kitna % travel hone pe BE activate ho
+BREAK_EVEN_TRIGGER_PERCENT = 0.5    # TP ka kitna % travel hone pe BE activate ho
 BREAK_EVEN_TRIGGER_BUFFER  = 0.4    # Half-TP se itna pehle trigger ho (USD)
-BREAK_EVEN_PROFIT_OFFSET   = 2      # Entry ke upar SL kitna rakho (USD)
+BREAK_EVEN_PROFIT_OFFSET   = 3.5      # Entry ke upar SL kitna rakho (USD)
 
 # ========== BREAK-EVEN STATE TRACKER ==========
 # key = product_id, value = be_new_sl price (float) or None
