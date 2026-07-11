@@ -138,11 +138,11 @@ MYSQL_POOL = PooledDB(
     maxusage=None,          # recycle connection indefinitely (no forced close after N uses)
     setsession=[],
     ping=1,                 # ping connection before use; reconnect if stale (fixes "Lost connection")
-    host=os.getenv('MYSQL_HOST', 'brh5fbyrzvuo6h4krbza-mysql.services.clever-cloud.com'),
+    host=os.getenv('MYSQL_HOST', 'brisr7ouykimlchu1jw4-mysql.services.clever-cloud.com'),
     port=int(os.getenv('MYSQL_PORT', 3306)),
-    user=os.getenv('MYSQL_USER', 'u5xpubw7bw7zeeli'),
-    password=os.getenv('MYSQL_PASSWORD', 'uwFmhjqiZfKfp0s0UofY'),
-    database=os.getenv('MYSQL_DB', 'brh5fbyrzvuo6h4krbza'),
+    user=os.getenv('MYSQL_USER', 'uduyvfzfdqgwzhvs'),
+    password=os.getenv('MYSQL_PASSWORD', 'lmwz3Vs0MpKEfLzQUrGV'),
+    database=os.getenv('MYSQL_DB', 'brisr7ouykimlchu1jw4'),
     charset='utf8mb4',
     cursorclass=pymysql.cursors.DictCursor,
     autocommit=False,
@@ -246,8 +246,8 @@ LOT_STEPS = {
     2: 2,
     3: 4,
     4: 8,
-    5: 16,
-    6: 32,
+    # 5: 16,
+    # 6: 32,
 }
 
 # Bot State
@@ -257,9 +257,9 @@ BOT_STATE = {
     'current_step': 1,
     'current_lot': 1,
     'base_lot': 1,
-    'leverage': 100,
-    'tp_percent': 0.5,
-    'sl_percent': 0.22,
+    'leverage': 50,
+    'tp_percent': 4,
+    'sl_percent': 2,
     'max_steps': max(LOT_STEPS.keys()),
     'last_result': None,
     'symbol': 'ETHUSD',
@@ -477,6 +477,14 @@ def init_database():
         print(f"❌ Failed to initialize MySQL database: {e}")
         raise
 
+
+#decimals ke liye ek extra fuction
+def round_price_2dp(price):
+    """Only for TP/SL/bracket stop prices sent to exchange. NOT used for PnL math."""
+    try:
+        return float(Decimal(str(price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except Exception:
+        return round(float(price), 2)
 
 # ========== PERSISTENT STATE FUNCTIONS ==========
 def save_bot_state_to_db():
@@ -4206,6 +4214,24 @@ def delete_trades():
         return jsonify({'success': False, 'message': f'Error: {str(e)}'})
 
 
+@app.route('/api/clear-all-trades', methods=['POST'])
+def clear_all_trades():
+    try:
+        execute_mysql_query('DELETE FROM closed_positions', commit=True)
+        return jsonify({'success': True, 'message': 'Successfully cleared all trade history'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Error: {str(e)}'})
+
+
+@app.route('/api/clear-all-signal-scores', methods=['POST'])
+def clear_all_signal_scores():
+    try:
+        execute_mysql_query('DELETE FROM signal_scores_history', commit=True)
+        return jsonify({'success': True, 'message': 'Successfully cleared all signal scores history'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Error: {str(e)}'})
+
+
 
 
 # _break_even_applied_lock ADD karo
@@ -4213,16 +4239,16 @@ _break_even_applied      = {}
 _break_even_applied_lock = Lock()
 
 # ========== TP/SL GUARDIAN CONFIG ==========
-LIVE_TP_PERCENTAGE        = 1
+LIVE_TP_PERCENTAGE        = 2
 LIVE_SL_PERCENTAGE        = 1
 LIQUIDATION_PROTECTION    = "Y"
 # LIQUIDATION_BUFFER        = 0.15
-LIQUIDATION_BUFFER        = 0.1
+LIQUIDATION_BUFFER        = 0.2
 
 # ========== BREAK-EVEN CONFIG ==========
 BREAK_EVEN_ENABLED         = True
 BREAK_EVEN_TRIGGER_PERCENT = 0.5    # TP ka kitna % travel hone pe BE activate ho
-BREAK_EVEN_TRIGGER_BUFFER  = 0.4    # Half-TP se itna pehle trigger ho (USD)
+BREAK_EVEN_TRIGGER_BUFFER  = 4    # Half-TP se itna pehle trigger ho (USD)
 BREAK_EVEN_PROFIT_OFFSET   = 3.5      # Entry ke upar SL kitna rakho (USD)
 
 # ========== BREAK-EVEN STATE TRACKER ==========
@@ -4288,6 +4314,11 @@ def auto_tp_sl_guardian():
                         expected_tp = entry * (1 - LIVE_TP_PERCENTAGE / 100)
                         expected_sl = entry * (1 + LIVE_SL_PERCENTAGE / 100)
 
+                    
+
+                    expected_tp = round_price_2dp(expected_tp)
+                    expected_sl = round_price_2dp(expected_sl)
+
                     final_sl = expected_sl
 
                     # ── Liquidation protection ────────────────────────────
@@ -4298,7 +4329,7 @@ def auto_tp_sl_guardian():
                                 liquidation_price = float(liquidation_price_raw)
                                 if size > 0:
                                     if expected_sl <= liquidation_price:
-                                        final_sl = liquidation_price + LIQUIDATION_BUFFER
+                                        final_sl = round_price_2dp(liquidation_price + LIQUIDATION_BUFFER)
                                         log_system(
                                             f"[LIQ PROTECT] LONG {symbol}: "
                                             f"original_sl={expected_sl:.6f} is at/below "
@@ -4307,7 +4338,7 @@ def auto_tp_sl_guardian():
                                         )
                                 else:
                                     if expected_sl >= liquidation_price:
-                                        final_sl = liquidation_price - LIQUIDATION_BUFFER
+                                        final_sl = round_price_2dp(liquidation_price - LIQUIDATION_BUFFER)
                                         log_system(
                                             f"[LIQ PROTECT] SHORT {symbol}: "
                                             f"original_sl={expected_sl:.6f} is at/above "
@@ -4362,8 +4393,8 @@ def auto_tp_sl_guardian():
                                 if size > 0:  # LONG
                                     tp_distance   = expected_tp - entry
                                     half_distance = tp_distance * BREAK_EVEN_TRIGGER_PERCENT
-                                    be_trigger    = entry + half_distance - BREAK_EVEN_TRIGGER_BUFFER
-                                    be_new_sl     = entry + BREAK_EVEN_PROFIT_OFFSET
+                                    be_trigger    = round_price_2dp(entry + half_distance - BREAK_EVEN_TRIGGER_BUFFER)
+                                    be_new_sl     = round_price_2dp(entry + BREAK_EVEN_PROFIT_OFFSET)
 
                                     # DEBUG LOG — throttled to once per 10s per position (FIX: was
                                     # logging every 2s forever -> disk growth over many days)
@@ -4387,8 +4418,8 @@ def auto_tp_sl_guardian():
                                 else:  # SHORT
                                     tp_distance   = entry - expected_tp
                                     half_distance = tp_distance * BREAK_EVEN_TRIGGER_PERCENT
-                                    be_trigger    = entry - half_distance + BREAK_EVEN_TRIGGER_BUFFER
-                                    be_new_sl     = entry - BREAK_EVEN_PROFIT_OFFSET
+                                    be_trigger    = round_price_2dp(entry - half_distance + BREAK_EVEN_TRIGGER_BUFFER)
+                                    be_new_sl     = round_price_2dp(entry - BREAK_EVEN_PROFIT_OFFSET)
 
                                     # DEBUG LOG — throttled (see note above)
                                     log_throttled(
@@ -4460,7 +4491,7 @@ def auto_tp_sl_guardian():
                                 "id": order_id,
                                 "product_id": int(product_id),
                                 "order_type": "market_order",
-                                "stop_price": "{:.6f}".format(expected_tp),
+                                "stop_price": "{:.2f}".format(expected_tp),
                                 "size": abs(int(size))
                             }
                             edit_body = json.dumps(edit_payload)
@@ -4486,7 +4517,7 @@ def auto_tp_sl_guardian():
                                 "id": order_id,
                                 "product_id": int(product_id),
                                 "order_type": "market_order",
-                                "stop_price": "{:.6f}".format(final_sl),
+                                "stop_price": "{:.2f}".format(final_sl),
                                 "size": abs(int(size))
                             }
                             edit_body = json.dumps(edit_payload)
@@ -4532,11 +4563,11 @@ def auto_tp_sl_guardian():
                             "product_id": int(product_id),
                             "take_profit_order": {
                                 "order_type": "market_order",
-                                "stop_price": "{:.6f}".format(expected_tp)
+                                "stop_price": "{:.2f}".format(expected_tp)
                             },
                             "stop_loss_order": {
                                 "order_type": "market_order",
-                                "stop_price": "{:.6f}".format(final_sl)
+                                "stop_price": "{:.2f}".format(final_sl)
                             }
                         }
                         body = json.dumps(payload)
@@ -4566,6 +4597,7 @@ def _set_break_even_sl(symbol, product_id, size, be_new_sl, pos_key,
     Helper: edit existing SL order to break-even level, or place new bracket SL.
     CHANGE 1: Stores be_new_sl price (float) instead of True in tracker.
     """
+    be_new_sl    = round_price_2dp(be_new_sl)
     orders_be    = make_api_request('GET', f'/orders?product_id={product_id}&state=open')
     sl_orders_be = []
     if orders_be and orders_be.get('success'):
@@ -4582,7 +4614,7 @@ def _set_break_even_sl(symbol, product_id, size, be_new_sl, pos_key,
             "id":         order_id_be,
             "product_id": int(product_id),
             "order_type": "market_order",
-            "stop_price": "{:.6f}".format(be_new_sl),
+            "stop_price": "{:.2f}".format(be_new_sl),
             "size":       abs(int(size))
         }
         edit_body = json.dumps(edit_payload)
@@ -4613,7 +4645,7 @@ def _set_break_even_sl(symbol, product_id, size, be_new_sl, pos_key,
             "product_id": int(product_id),
             "stop_loss_order": {
                 "order_type": "market_order",
-                "stop_price": "{:.6f}".format(be_new_sl)
+                "stop_price": "{:.2f}".format(be_new_sl)
             }
         }
         body_be = json.dumps(payload_be)
